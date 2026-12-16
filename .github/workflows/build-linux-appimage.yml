@@ -1,0 +1,71 @@
+name: Build Harness Linux AppImage
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+      DSH_DESKTOP_TARGET_PLATFORM: linux
+      DSH_DESKTOP_TARGET_ARCH: x64
+      OUTPUT_DIR: apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+
+      # Read the pnpm version from the repository's packageManager field.
+      - uses: pnpm/action-setup@v5.0.0
+
+      - name: Prepare Ubuntu
+        run: |
+          node --version
+          pnpm --version
+          df -h .
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 pkg-config zip unzip xvfb xauth \
+            libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check packaging configuration
+        run: pnpm run package:desktop:linux:x64:local --check
+
+      - name: Build unsigned AppImage
+        run: xvfb-run -a pnpm run package:desktop:linux:x64:local
+
+      - name: Collect AppImage and SHA256
+        run: |
+          mkdir -p dist-linux
+          cp "$OUTPUT_DIR"/*.AppImage dist-linux/
+          cd dist-linux
+          sha256sum -- *.AppImage | tee SHA256SUMS
+          echo "$GITHUB_SHA" > SOURCE_COMMIT.txt
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: harness-linux-x64-${{ github.run_id }}
+          path: dist-linux/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Show disk usage and output paths on failure
+        if: failure()
+        run: |
+          df -h .
+          find apps/desktop/.desktop-build -name '*.AppImage' -print 2>/dev/null || true
+
